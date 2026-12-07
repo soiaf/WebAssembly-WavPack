@@ -44,6 +44,11 @@ fileElem.addEventListener("change", handleFiles, false);
   var Reader = new FileReader();
   Reader.readAsArrayBuffer(file);
   Reader.onload = async function () {
+     // stop anything already playing before we load the new file - otherwise the old
+     // AudioContext keeps playing and both songs are heard at once (and the old player
+     // would keep calling the decoder, which is now reading the new file)
+     await stopCurrentPlayback();
+
      data = Reader.result;
      var array = new Uint8Array(data);
 
@@ -116,6 +121,18 @@ fileElem.addEventListener("change", handleFiles, false);
 }
 
 
+async function stopCurrentPlayback() {
+  if (messengerWorkletNode) {
+    messengerWorkletNode.port.onmessage = null; // no more decode requests from the old player
+    messengerWorkletNode.disconnect();
+    messengerWorkletNode = null;
+  }
+  if (context && context.state != "closed") {
+    await context.close(); // stops the old audio and frees its audio device
+  }
+  context = null;
+}
+
 function handleVolumeEvents(evt) {
   const value = evt.target.value;
   volume = +value;
@@ -134,6 +151,9 @@ class MessengerWorkletNode extends AudioWorkletNode {
   }
 
   handleMessage_(event) {
+    if (this !== messengerWorkletNode) {
+      return; // a request from a player we have already stopped
+    }
     if(isNaN(volume))
     {
       volume = 1;

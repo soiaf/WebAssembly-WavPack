@@ -36,10 +36,17 @@ var fetched_data_right  = new Float32Array( 0 );
 let active_node;
 
 let fileHandle;
+let fetchTimer; // the pending periodicFetch, so a new file can cancel the old song's decoding
+
 butOpenFile.addEventListener('click', async () => {
   [fileHandle] = await window.showOpenFilePicker();
   const file = await fileHandle.getFile();
   let data = new Uint8Array(await file.arrayBuffer());
+
+  // stop anything already playing before we load the new file - otherwise the old
+  // AudioContext keeps playing and both songs are heard at once (and the old song's
+  // decoding loop would keep calling the decoder, which is now reading the new file)
+  await stopCurrentPlayback();
   
 
   // we are making a copy of the input WavPack file with a known name so
@@ -103,6 +110,21 @@ butStop.addEventListener('click', async () => {
   if( active_node ) { active_node.stop(0); }
 
 });
+
+async function stopCurrentPlayback() {
+  stopped = true;
+  clearTimeout(fetchTimer);          // no more decoding for the old song
+  if( active_node ) {
+    active_node.onended = null;      // don't let the old buffer ask for more when it stops
+    active_node.stop(0);
+    active_node = null;
+  }
+  if( ctx && ctx.state != 'closed' ) {
+    await ctx.close();               // stops the old audio and frees its audio device
+  }
+  ctx = null;
+  is_reading = false;                // so the new song starts playing once it has enough data
+}
 
 function handleVolumeEvents( evt ) {
   const value = evt.target.value;
@@ -179,7 +201,7 @@ function periodicFetch() {
 
   if( !stopped && !end_of_song_reached) {
     // lets load more data (decode more audio from the WavPack file)
-    setTimeout( periodicFetch , fetching_interval );
+    fetchTimer = setTimeout( periodicFetch , fetching_interval );
   }
 
 
